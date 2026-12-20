@@ -115,6 +115,8 @@ def talking_face(photo, voice):
     res = os.path.abspath(os.path.join(WORK, 'talker')); os.makedirs(res, exist_ok=True); t0 = time.time()
     cmd = [sys.executable, 'inference.py', '--driven_audio', os.path.abspath(voice), '--source_image', os.path.abspath(photo), '--result_dir', res,
            '--preprocess', 'crop', '--size', '256', '--cpu', '--batch_size', '2']
+    if os.environ.get('STILL') == '1':   # parallel parts: the head keeps the photo's pose, so the parts join without a jump
+        cmd += ['--still']
     if os.environ.get('ENHANCE', '1') == '1':
         cmd += ['--enhancer', 'gfpgan']
     try:
@@ -127,6 +129,31 @@ def talking_face(photo, voice):
         print('SadTalker made no video.'); return ''
     print('Presenter made in', int(time.time() - t0), 's:', vids[-1]); return vids[-1]
 
+def cut_points(wav, n):
+    """where to cut the voice into n parts for the parallel face makers: at a short pause near each equal share"""
+    d = dur(wav)
+    if n <= 1 or d <= 0: return [0.0, d]
+    r = subprocess.run(['ffmpeg', '-hide_banner', '-i', wav, '-af', 'silencedetect=noise=-32dB:d=0.12', '-f', 'null', '-'], capture_output=True, text=True).stderr
+    st = [float(x.split('silence_start: ')[1].split()[0]) for x in r.splitlines() if 'silence_start: ' in x]
+    en = [float(x.split('silence_end: ')[1].split()[0]) for x in r.splitlines() if 'silence_end: ' in x]
+    mids = [(a + b) / 2 for a, b in zip(st, en)]
+    pts = [0.0]
+    for k in range(1, n):
+        t = d * k / n; near = [m for m in mids if abs(m - t) < 1.5 and m > pts[-1] + 1]
+        pts.append(round(min(near, key=lambda m: abs(m - t)) if near else t, 3))
+    return pts + [d]
+
+def face_part(i, n):
+    """one parallel face maker: part i of n of the voice, as its own short talking video (out-face/face-i.mp4)"""
+    plan = json.load(open(os.path.join(WORK, 'plan.json'))); wav = os.path.join(WORK, 'voice16.wav'); ph = os.path.join(WORK, 'presenter.jpg')
+    pts = cut_points(wav, n); a, b = pts[i], pts[i + 1]; seg = os.path.join(WORK, f'seg{i}.wav')
+    ff('-i', wav, '-ss', str(a), '-to', str(b), '-ar', '16000', '-ac', '1', seg)
+    v = talking_face(ph, seg); os.makedirs('out-face', exist_ok=True)
+    if v:
+        ff('-i', v, '-an', '-vf', f'fps={FPS},scale=512:512,setsar=1', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-pix_fmt', 'yuv420p', '-t', str(b - a), os.path.join('out-face', f'face-{i}.mp4'))
+    print('Part', i, 'of', n, round(a, 2), '-', round(b, 2), 'done' if v else 'FAILED')
+    return 0
+
 def read_plan():
     if os.environ.get('TEST_PLAN'):   # a test run from the Actions page: test/plan.json, nothing goes to the website
         return json.load(open(os.environ['TEST_PLAN'], encoding='utf-8'))
@@ -135,17 +162,36 @@ def read_plan():
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == 'plan':   # step 1 of the workflow: is a presenter needed today?
         plan = read_plan(); os.makedirs(WORK, exist_ok=True); json.dump(plan, open(os.path.join(WORK, 'plan.json'), 'w'))
+        if not os.environ.get('TEST_PLAN') and plan.get('tag') and os.environ.get('GITHUB_REPOSITORY'):   # the first try already made it: nothing to do
+            try:
+                if get(f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/today/day.txt").decode().strip() == plan['tag']:
+                    plan['done'] = 1; print('Already made today:', plan['tag'])
+            except Exception:
+                pass
         need = bool(plan.get('presenter') and plan.get('voice')) and not (plan.get('off') or plan.get('none') or plan.get('done'))
-        print('Plan:', json.dumps({k: plan.get(k) for k in ('tag', 'off', 'none', 'presenter', 'note')}))
+        parts = []
+        if need:   # the voice and photo now, so every face maker uses the same ones
+            try:
+                v = os.path.join(WORK, 'voice' + os.path.splitext(plan['voice'].split('?')[0])[1][:5]); get(plan['voice'], v)
+                get(plan['presenter']['photo'], os.path.join(WORK, 'presenter.jpg'))
+                ff('-i', v, '-ar', '16000', '-ac', '1', os.path.join(WORK, 'voice16.wav'))
+                n = max(1, min(6, int((dur(os.path.join(WORK, 'voice16.wav')) + 6.9) // 7))); parts = list(range(n))
+            except Exception as e:
+                print('Presenter files could not be fetched:', e); need = False
+        print('Plan:', json.dumps({k: plan.get(k) for k in ('tag', 'off', 'none', 'presenter', 'note')}), 'face parts:', len(parts))
         if os.environ.get('GITHUB_OUTPUT'):
-            open(os.environ['GITHUB_OUTPUT'], 'a').write(f"talker={'yes' if need else 'no'}\nmake={'no' if (plan.get('off') or plan.get('none') or plan.get('done')) else 'yes'}\n")
+            open(os.environ['GITHUB_OUTPUT'], 'a').write(f"talker={'yes' if need else 'no'}\nmake={'no' if (plan.get('off') or plan.get('none') or plan.get('done')) else 'yes'}\nparts={json.dumps(parts or [0])}\nn={len(parts) or 1}\n")
         return 0
+    if len(sys.argv) > 3 and sys.argv[1] == 'face':
+        return face_part(int(sys.argv[2]), int(sys.argv[3]))
     pj = os.path.join(WORK, 'plan.json')
     plan = json.load(open(pj)) if os.path.exists(pj) else read_plan()
     if plan.get('off') or plan.get('none') or plan.get('done'):
         print('Nothing to make now:', json.dumps(plan)); return 0
+    keep = {f: open(os.path.join(WORK, f), 'rb').read() for f in ('voice16.wav', 'presenter.jpg') if os.path.exists(os.path.join(WORK, f))}
     shutil.rmtree(WORK, ignore_errors=True); shutil.rmtree(OUT, ignore_errors=True); os.makedirs(WORK); os.makedirs(OUT)
     json.dump(plan, open(os.path.join(WORK, 'plan.json'), 'w'))
+    for f, b in keep.items(): open(os.path.join(WORK, f), 'wb').write(b)
     imgs = []
     for i, u in enumerate(plan.get('images') or []):
         p = os.path.join(WORK, f'img{i}.jpg')
@@ -171,7 +217,13 @@ def main():
             get(P['photo'], ph)
         except Exception as e:
             print('skip presenter photo', e); ph = ''
-        if V and ph:
+        n = int(os.environ.get('FACE_PARTS', '0') or 0); got = [os.path.join('out-face', f'face-{i}.mp4') for i in range(n)]
+        if n and all(os.path.exists(g) for g in got):   # made in parallel by the face makers: join the parts
+            face = os.path.join(WORK, 'face.mp4'); lst = os.path.join(WORK, 'face.txt'); open(lst, 'w').write(''.join(f"file '{os.path.abspath(g)}'\n" for g in got))
+            ff('-f', 'concat', '-safe', '0', '-i', lst, '-c', 'copy', face); print('Presenter joined from', n, 'parts')
+        elif n:
+            print('A face part is missing, the video is made without the presenter face.')
+        elif V and ph:
             wav = os.path.join(WORK, 'voice16.wav'); ff('-i', V, '-ar', '16000', '-ac', '1', wav)
             face = talking_face(ph, wav)
     vd = dur(V) if V else 0
