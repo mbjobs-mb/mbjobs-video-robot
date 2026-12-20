@@ -41,7 +41,7 @@ jobs:
           python inference.py --driven_audio ../musetalk-test/$W.wav --source_image ../src_$W.png --result_dir ../st_out --preprocess full --enhancer gfpgan --pose_style 12 --expression_scale 1.0
           date
           mkdir -p ../out
-          ffmpeg -y -v error -i "$(find ../st_out -name '*.mp4' | head -1)" -vf "crop=520:640:156:128" -c:v libx264 -crf 18 -pix_fmt yuv420p -c:a aac ../out/${W}_1_head_eyes.mp4
+          ffmpeg -y -v error -i "$(find ../st_out -name '*.mp4' | head -1)" -vf "crop=trunc(iw*520/832/2)*2:trunc(ih*640/896/2)*2:iw*156/832:ih*128/896" -c:v libx264 -crf 18 -pix_fmt yuv420p -c:a aac ../out/${W}_1_head_eyes.mp4
           ls -la ../out
       - name: Lip sync on top (MuseTalk, free)
         run: |
