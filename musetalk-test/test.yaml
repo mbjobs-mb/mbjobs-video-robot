@@ -1,0 +1,9 @@
+task_0:
+ video_path: "../musetalk-test/girl.jpg"
+ audio_path: "../musetalk-test/girl.wav"
+ bbox_shift: 0
+
+task_1:
+ video_path: "../musetalk-test/boy.jpg"
+ audio_path: "../musetalk-test/boy.wav"
+ bbox_shift: 0
