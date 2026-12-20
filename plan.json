@@ -1,0 +1,5 @@
+{"ok": true, "day": "test", "slot": "am", "tag": "test-run",
+ "images": ["https://mbjobs.in/portal/uploads/p827f4eaf56aa.jpg", "https://mbjobs.in/portal/uploads/pb42f1739c4cc.jpg", "https://mbjobs.in/portal/uploads/p8e24b184b38a.jpg"],
+ "start": "", "end": "", "music": "", "max": 60, "per": 4, "footer": "Apply free on the mbjobs.in app",
+ "presenter": {"name": "Test presenter", "photo": "talker:examples/source_image/people_0.png", "g": "f"},
+ "voice": "talker:examples/driven_audio/RD_Radio31_000.wav", "say": "test", "lang": "en"}
