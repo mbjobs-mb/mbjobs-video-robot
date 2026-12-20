@@ -37,10 +37,11 @@ jobs:
           W=${{ matrix.who }}
           cd st
           date
-          python inference.py --driven_audio ../musetalk-test/$W.wav --source_image ../musetalk-test/$W.jpg --result_dir ../st_out --preprocess full --enhancer gfpgan --pose_style 12 --expression_scale 1.0
+          ffmpeg -y -v error -i ../musetalk-test/$W.jpg -vf "pad=832:896:156:128:color=0xdde4ea" ../src_$W.png
+          python inference.py --driven_audio ../musetalk-test/$W.wav --source_image ../src_$W.png --result_dir ../st_out --preprocess full --enhancer gfpgan --pose_style 12 --expression_scale 1.0
           date
           mkdir -p ../out
-          cp "$(find ../st_out -name '*.mp4' | head -1)" ../out/${W}_1_head_eyes.mp4
+          ffmpeg -y -v error -i "$(find ../st_out -name '*.mp4' | head -1)" -vf "crop=520:640:156:128" -c:v libx264 -crf 18 -pix_fmt yuv420p -c:a aac ../out/${W}_1_head_eyes.mp4
           ls -la ../out
       - name: Lip sync on top (MuseTalk, free)
         run: |
