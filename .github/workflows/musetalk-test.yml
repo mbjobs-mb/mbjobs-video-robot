@@ -1,0 +1,58 @@
+name: MuseTalk lip sync test
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Voices (free test voices)
+        run: |
+          pip install kokoro-onnx==0.6.1 soundfile
+          mkdir -p kok
+          curl -sL -o kok/kokoro-v1.0.onnx https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx
+          curl -sL -o kok/voices-v1.0.bin https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
+          python musetalk-test/say.py "नमस्ते! एमबी जॉब्स में आपका स्वागत है। आज दुबई और सऊदी में ड्राइवर और हेल्पर की पचास नई नौकरियां हैं। एमबी जॉब्स ऐप पर मुफ्त में अप्लाई करें।" hf_alpha hi musetalk-test/girl.wav
+          python musetalk-test/say.py "नमस्कार दोस्तों! आज कतर में इलेक्ट्रीशियन और प्लंबर की तीस नई नौकरियां आई हैं। पूरी जानकारी एमबी जॉब्स ऐप पर देखें। धन्यवाद!" hm_omega hi musetalk-test/boy.wav
+      - name: Get MuseTalk
+        run: git clone --depth 1 https://github.com/TMElyralab/MuseTalk.git mt
+      - name: Install
+        working-directory: mt
+        run: |
+          pip install torch==2.0.1 torchvision==0.15.2 torchaudio==2.0.2 --index-url https://download.pytorch.org/whl/cpu
+          grep -v -i -E '^(gradio|tensorflow|tensorboard)' requirements.txt > req.txt
+          pip install -r req.txt
+          pip install -U openmim
+          mim install mmengine
+          mim install "mmcv==2.0.1"
+          mim install "mmdet==3.1.0"
+          mim install "mmpose==1.1.0"
+      - name: Weights
+        working-directory: mt
+        run: |
+          sed -i 's#^export HF_ENDPOINT=.*##' download_weights.sh
+          bash download_weights.sh
+          ls -la models/*
+      - name: Make the two test videos
+        working-directory: mt
+        run: |
+          cp ../musetalk-test/test.yaml configs/inference/mbjobs.yaml
+          date
+          python -m scripts.inference --inference_config configs/inference/mbjobs.yaml --result_dir results --unet_model_path models/musetalkV15/unet.pth --unet_config models/musetalkV15/musetalk.json --version v15 --ffmpeg_path /usr/bin/ --batch_size 4
+          date
+          mkdir -p ../out && find results -name '*.mp4' ! -name '*concat*' -exec cp {} ../out/ \;
+          ls -la ../out
+      - name: Put on release musetalk-test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete musetalk-test -y --cleanup-tag || true
+          gh release create musetalk-test out/*.mp4 --title "MuseTalk test" --notes "Free lip sync test. Not used by the website." --prerelease
