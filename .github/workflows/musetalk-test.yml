@@ -54,7 +54,7 @@ jobs:
           g openai/whisper-tiny/resolve/main/pytorch_model.bin models/whisper/pytorch_model.bin
           g openai/whisper-tiny/resolve/main/preprocessor_config.json models/whisper/preprocessor_config.json
           g yzd-v/DWPose/resolve/main/dw-ll_ucoco_384.pth models/dwpose/dw-ll_ucoco_384.pth
-          gdown --id 154JgKpzCPW82qINcVieuPH3fZ2e0P812 -O models/face-parse-bisent/79999_iter.pth
+          gdown 154JgKpzCPW82qINcVieuPH3fZ2e0P812 -O models/face-parse-bisent/79999_iter.pth
           curl -fsSL -o models/face-parse-bisent/resnet18-5c106cde.pth https://download.pytorch.org/models/resnet18-5c106cde.pth
           ls -la models/*
       - name: Make the two test videos
