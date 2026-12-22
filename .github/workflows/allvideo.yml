@@ -1,0 +1,46 @@
+name: All-jobs video (9 am and 4 pm)
+# v209: makes the daily all-jobs video for mbjobs.in on GitHub, so no computer needs to be on.
+# Times are in UTC: 01:45 and 02:20 = 7:15 and 7:50 am India (for 9 am); 08:45 and 09:20 = 2:15 and 2:50 pm India (for 4 pm).
+# GitHub may start these up to about an hour late; mbjobs.in holds the video until 9 am / 4 pm. A run with nothing to do stops in seconds.
+on:
+  schedule:
+    - cron: '45 1 * * *'
+    - cron: '20 2 * * *'
+    - cron: '45 8 * * *'
+    - cron: '20 9 * * *'
+  workflow_dispatch:
+    inputs:
+      test:
+        description: 'Test video only, never posted (1 = test, 0 = real)'
+        default: '1'
+permissions:
+  id-token: write
+  contents: read
+concurrency:
+  group: allvideo
+  cancel-in-progress: false
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Emoji font and video tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-color-emoji ffmpeg >/dev/null
+      - name: Chrome driver
+        run: cd allvideo && npm i --no-audit --no-fund --silent puppeteer-core@23
+      - name: Make the video
+        run: cd allvideo && node make.mjs
+        env:
+          TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.test || '0' }}
+      - name: Keep the test video for 3 days
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: video
+          path: allvideo/out/
+          retention-days: 3
+          if-no-files-found: ignore
