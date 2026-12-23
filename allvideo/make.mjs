@@ -22,12 +22,27 @@ async function call(a, body = {}) {
   if (j.ok === false || j.error) throw new Error(a + ': ' + (j.error || j.msg || t.slice(0, 200))); return j;
 }
 
+// v218 (owner 23 Dec 2026): the voice is listened to before it is used. Every line must really be spoken, and the time each line starts
+// is measured, so a job's picture comes exactly when its name is said. Google's voice twice, then the spare voice made here.
+const py = (f, ...a) => { const o = execFileSync(process.env.PY || 'python3', [f, ...a], { stdio: ['ignore', 'pipe', 'inherit'], timeout: 400000 }).toString().trim(); o.split('\n').forEach(l => log('  ' + l)); };
+async function getVoice(plan) {
+  fs.writeFileSync('say.json', JSON.stringify(plan.say)); let last = '';
+  for (let k = 1; k <= 2; k++) { try {
+    const v = await call('voice', { text: plan.say.join('\n'), lang: plan.lang, presenter: plan.presenter }); fs.writeFileSync('voice.wav', Buffer.from(v.wav, 'base64')); log('voice', k, Math.round(v.wav.length * 0.75 / 1024) + ' KB');
+    if (plan.lang !== 'en') return { wav: v.wav, parts: null, by: 'google, not checked (not English)' };
+    py('align.py', 'say.json', 'voice.wav', 'parts.json'); const r = JSON.parse(fs.readFileSync('parts.json', 'utf8')); if (r.ok) return { wav: v.wav, parts: r.parts, by: 'google' }; last = r.why;
+  } catch (e) { last = e.message; } log('voice', k, 'not used:', last); }
+  if (plan.lang !== 'en') throw new Error('No voice: ' + last);
+  py('say.py', 'say.json', 'voice.wav', 'parts.json', /^m/.test(plan.presenter) ? 'm' : 'f'); return { wav: fs.readFileSync('voice.wav').toString('base64'), parts: JSON.parse(fs.readFileSync('parts.json', 'utf8')).parts, by: 'spare' };
+}
+
 let row = 0;
 try {
   if (!TEST) { const n = await (await fetch(SITE + '/api/rbv.php?a=need', { headers: { 'User-Agent': 'mbjobs-video-robot' } })).json(); log('need', JSON.stringify(n)); if (!n.need) { log('No video time needs a video now. Done.'); process.exit(0); } }
   const p = await call('plan'); const plan = p.many; if (!plan) { log('Nothing to make:', p.why || ''); process.exit(0); }
   log('plan', plan.slot, plan.kind, plan.jobs.length + ' jobs:', plan.jobs.map(j => j.id + ' ' + j.title).join(' | '));
-  const v = await call('voice', { text: plan.say.join('\n'), lang: plan.lang, presenter: plan.presenter }); log('voice', Math.round(v.wav.length * 0.75 / 1024) + ' KB');
+  plan.say.forEach((x, i) => log('line', i + 1, x));
+  const v = await getVoice(plan); log('voice used:', v.by); plan.parts = v.parts;
   const c = await call('create', { jid: plan.jobs[0].id, lang: plan.lang, presenter: plan.presenter, hook: (TEST ? 'TEST robot ' : '') + (plan.kind === 'new' ? "Today's " + plan.jobs.length + ' jobs' : plan.kind === 'week' ? "This week's jobs" : 'Recent jobs'), lines: plan.say.slice(0, 12), caption: plan.cap + '\nApply free on the mbjobs.in app (link in bio).', hashtags: '#GulfJobs #JobsForIndians #mbjobs' }); row = c.id; log('video row', row);
 
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: 'new', protocolTimeout: 900000, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required', '--disable-dev-shm-usage'] });
