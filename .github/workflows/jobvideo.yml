@@ -1,0 +1,48 @@
+name: Job videos for recruiters
+# v215: a short video with music, voice and presenter for every new job. Off until Admin > Share to Status > Job videos is switched on.
+# Looks every 10 minutes. A look with nothing to do takes a few seconds and installs nothing.
+on:
+  schedule:
+    - cron: '3-59/10 * * * *'
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+concurrency:
+  group: jobvideo
+  cancel-in-progress: false
+jobs:
+  make:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Is there a new job?
+        id: q
+        run: |
+          r=$(curl -fsS --retry 3 -m 30 -A mbjobs-video-robot 'https://mbjobs.in/portal/api/rbj.php?a=need' || true); echo "$r"
+          if echo "$r" | grep -q '"need":1'; then echo "need=1" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.q.outputs.need == '1'
+        uses: actions/checkout@v4
+      - if: steps.q.outputs.need == '1'
+        id: vc
+        uses: actions/cache@v4
+        with:
+          path: jobvideo/voice
+          key: kokoro-v1.0-int8
+      - name: Get the free voice (once)
+        if: steps.q.outputs.need == '1' && steps.vc.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p jobvideo/voice && cd jobvideo/voice
+          B=https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0
+          curl -fsSL --retry 3 -o kokoro.onnx $B/kokoro-v1.0.int8.onnx
+          curl -fsSL --retry 3 -o voices.bin $B/voices-v1.0.bin
+          echo "6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb  kokoro.onnx" > sums && echo "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d  voices.bin" >> sums && sha256sum -c sums
+      - name: Tools
+        if: steps.q.outputs.need == '1'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-color-emoji ffmpeg >/dev/null
+          python3 -m venv ~/v && ~/v/bin/pip install -q kokoro-onnx==0.6.1 soundfile==0.14.0 numpy==2.5.5 onnxruntime==1.32.0
+          cd jobvideo && npm i --no-audit --no-fund --silent puppeteer-core@23
+      - name: Make the videos
+        if: steps.q.outputs.need == '1'
+        run: cd jobvideo && PY=$HOME/v/bin/python node make.mjs
