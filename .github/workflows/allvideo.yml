@@ -1,6 +1,7 @@
 name: All-jobs video (9 am and 4 pm)
 # v209: makes the daily all-jobs video for mbjobs.in on GitHub, so no computer needs to be on.
 # Times are in UTC: 01:45 and 02:20 = 7:15 and 7:50 am India (for 9 am); 08:45 and 09:20 = 2:15 and 2:50 pm India (for 4 pm).
+# v218 (23 Dec 2026): the voice is listened to and checked before use; pictures follow the real voice times; spare voice if Google fails.
 # GitHub may start these up to about an hour late; mbjobs.in holds the video until 9 am / 4 pm. A run with nothing to do stops in seconds.
 on:
   schedule:
@@ -21,23 +22,56 @@ concurrency:
   cancel-in-progress: false
 jobs:
   make:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-      - name: Emoji font and video tools
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-color-emoji ffmpeg >/dev/null
-      - name: Chrome driver
-        run: cd allvideo && npm i --no-audit --no-fund --silent puppeteer-core@23
-      - name: Make the video
-        run: cd allvideo && node make.mjs
+      - name: Does a video time need a video now?
+        id: q
+        run: |
+          if [ "$TEST" = "1" ]; then echo "need=1" >> "$GITHUB_OUTPUT"; exit 0; fi
+          r=$(curl -fsS --retry 3 -m 30 -A mbjobs-video-robot 'https://mbjobs.in/portal/api/rbv.php?a=need' || echo unknown); echo "$r"
+          if echo "$r" | grep -q '"need":""'; then echo "No video needed now."; else echo "need=1" >> "$GITHUB_OUTPUT"; fi
         env:
           TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.test || '0' }}
-      - name: Keep the test video for 3 days
-        if: always()
+      - if: steps.q.outputs.need == '1'
+        uses: actions/checkout@v4
+      - if: steps.q.outputs.need == '1'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - if: steps.q.outputs.need == '1'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - if: steps.q.outputs.need == '1'
+        id: vc
+        uses: actions/cache@v4
+        with:
+          path: allvideo/voice
+          key: voice-v218-kokoro1-parakeet2
+      - name: Get the voice check and the spare voice (once, free)
+        if: steps.q.outputs.need == '1' && steps.vc.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p allvideo/voice && cd allvideo/voice
+          B=https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0
+          curl -fsSL --retry 3 -o kokoro.onnx $B/kokoro-v1.0.int8.onnx
+          curl -fsSL --retry 3 -o voices.bin $B/voices-v1.0.bin
+          curl -fsSL --retry 3 -o ears.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2
+          printf '%s\n' "6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb  kokoro.onnx" "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d  voices.bin" "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714  ears.tar.bz2" > sums && sha256sum -c sums
+          tar xjf ears.tar.bz2 && mv sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8 ears && rm -rf ears/test_wavs ears.tar.bz2
+      - name: Emoji font, video tools, voice tools
+        if: steps.q.outputs.need == '1'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-color-emoji ffmpeg >/dev/null
+          python3 -m venv ~/v && ~/v/bin/pip install -q sherpa_onnx==2.0.4 kokoro-onnx==0.6.1 numpy==2.5.5 onnxruntime==1.32.0 soundfile==0.14.0
+          cd allvideo && npm i --no-audit --no-fund --silent puppeteer-core@23
+      - name: Make the video
+        if: steps.q.outputs.need == '1'
+        run: cd allvideo && PY=$HOME/v/bin/python node make.mjs
+        env:
+          TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.test || '0' }}
+      - name: Keep the video for 3 days
+        if: always() && steps.q.outputs.need == '1'
         uses: actions/upload-artifact@v4
         with:
           name: video
